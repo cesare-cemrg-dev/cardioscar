@@ -16,3 +16,7 @@ data/
 models/
 
 .DS_Store
+
+CLAUDE.md 
+.claude/**
+.claude/ 
