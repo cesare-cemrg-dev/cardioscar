@@ -1,0 +1,27 @@
+# Version control
+.git/
+.gitignore
+
+# Python build and cache artefacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+
+# Not needed in the image - only src/ and the manifests are COPY'd
+data/
+models/
+docs/
+tests/
+scripts/
+examples/
+shell/
+docker/
+.github/
+
+# Local files
+.DS_Store
+*.log

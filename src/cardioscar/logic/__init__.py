@@ -10,7 +10,8 @@ from cardioscar.logic.contracts import (
     PreprocessingResult,
     SliceInputType,
     InferenceRequest,
-    InferenceResult
+    InferenceResult,
+    SlicePlanesRequest
 )
 
 from cardioscar.logic.reconstruction import ReconstructionLogic
@@ -22,6 +23,7 @@ from cardioscar.logic.orchestrators import (
     save_trained_model, 
     apply_scar_model, 
     save_inference_result,
+    generate_slice_planes,
 )
 
 __all__ = [
@@ -31,6 +33,7 @@ __all__ = [
     "SliceInputType",
     "InferenceRequest",
     "InferenceResult",
+    "SlicePlanesRequest",
     # Logic
     "ReconstructionLogic",
     # Orchestrators
@@ -40,4 +43,5 @@ __all__ = [
     "save_trained_model", 
     "apply_scar_model", 
     "save_inference_result",
+    "generate_slice_planes",
 ]

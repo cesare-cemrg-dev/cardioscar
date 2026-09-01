@@ -3,7 +3,7 @@
 """
 Utilities Public API
 
-Exposes preprocessing, batching, and I/O utilities.
+Exposes preprocessing, batching, slicing, and I/O utilities.
 """
 
 from cardioscar.utilities.io import (
@@ -20,6 +20,11 @@ from cardioscar.utilities.preprocessing import (
     normalize_coordinates,
     denormalize_coordinates,
     process_vtk_grid_data,
+)
+
+from cardioscar.utilities.slicing import (
+    count_slices,
+    extract_slice_as_structured_grid,
 )
 
 from cardioscar.utilities.batching import (
@@ -41,6 +46,9 @@ __all__ = [
     "normalize_coordinates",
     "denormalize_coordinates",
     "process_vtk_grid_data",
+    # Slicing
+    "count_slices",
+    "extract_slice_as_structured_grid",
     # Batching
     "ScarReconstructionDataset",
     "create_complete_group_batches",

@@ -129,3 +129,32 @@ class InferenceResult:
     n_nodes: int
     mean_scar_probability: float
     mean_uncertainty: float
+
+# =============================================================================
+# SLICE PLANE CONTRACTS
+# =============================================================================
+
+@dataclass
+class SlicePlanesRequest:
+    """
+    Request to write VTK slice planes from a medical image.
+
+    Attributes:
+        image_path: Path to the medical image (NIfTI, NRRD)
+        output_dir: Directory to write the .vtk planes into
+        slice_axis: Axis to slice along ('x', 'y' or 'z')
+        slice_indices: Slice indices to write. None means every slice.
+        slice_name_prefix: Prefix for the output file names
+    """
+    image_path: Path
+    output_dir: Path
+    slice_axis: str = 'z'
+    slice_indices: Optional[List[int]] = None
+    slice_name_prefix: str = 'slice'
+
+    def __post_init__(self):
+        """Validate the slice axis."""
+        if self.slice_axis not in ('x', 'y', 'z'):
+            raise ValueError(
+                f"slice_axis must be one of 'x', 'y', 'z'. Got: {self.slice_axis}"
+            )

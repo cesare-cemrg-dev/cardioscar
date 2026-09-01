@@ -8,7 +8,7 @@ if [[ "$#" -eq 0 ]]; then
     echo " "
     echo  " For each input NIfTI:"
     echo  "   1. Generate multi-resolution sparse-slice volumes (generate-slices)"
-    echo  "   2. Convert each slice volume to VTK slice planes (generate_slice_planes.py)"
+    echo  "   2. Convert each slice volume to VTK slice planes (cardioscar-utils image-to-slices)"
     echo " "
     echo  " Usage (single file):"
     echo  "   ./generate_training_slices.sh /data/.../subset_013_n10_f2_s3.0.nii.gz"
@@ -27,7 +27,6 @@ fi
 # Config - adjust paths to your environment
 # ---------------------------------------------------------------------------
 SYNTH_PIPELINE="scripts/synthetic/synth_pipeline.py"
-SLICE_PLANES="scripts/utilities/generate_slice_planes.py"
 
 XY_SPACINGS=(1.0 1.5 2.0)
 Z_SPACING=8.0
@@ -74,7 +73,7 @@ for INPUT_NIFTI in "$@"; do
         --z-spacing "$Z_SPACING"
 
     # ------------------------------------------------------------------
-    # Stage 2: generate_slice_planes for each resolution variant
+    # Stage 2: image-to-slices for each resolution variant
     # ------------------------------------------------------------------
     for XY in "${XY_SPACINGS[@]}"; do
         # Reconstruct the filename using the same tag format as synth_pipeline.py
@@ -91,7 +90,7 @@ for INPUT_NIFTI in "$@"; do
         fi
 
         echo "[INFO] Generating slice planes: $SLICE_STEM"
-        python "$SLICE_PLANES" \
+        cardioscar-utils image-to-slices \
             --image "$SLICE_NIFTI" \
             --output-dir "$PLANES_OUTPUT_DIR"
     done

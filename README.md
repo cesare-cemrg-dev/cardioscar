@@ -23,6 +23,7 @@ CardioScar implements a **coordinate-based Bayesian neural network** that recons
 
 ## Table of Contents
 
+- [Run with Docker](#run-with-docker)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Command Line Interface](#command-line-interface)
@@ -36,6 +37,63 @@ CardioScar implements a **coordinate-based Bayesian neural network** that recons
 - [Performance](#performance)
 - [Citation](#citation)
 - [Acknowledgments](#acknowledgments)
+
+---
+
+## Run with Docker
+
+The quickest way to use CardioScar. You need Docker and one file from this
+repository: the `run_docker.sh` wrapper.
+
+```bash
+# 1. Get the wrapper script
+curl -O https://raw.githubusercontent.com/OpenHeartDevelopers/cardioscar/main/run_docker.sh
+chmod +x run_docker.sh
+
+# 2. Pull the image
+docker pull cemrg/cardioscar:latest
+```
+
+The first argument is your data directory. It is mounted at `/data` inside the
+container, so **every path in the command options must be relative to `/data`**,
+not a host path. The wrapper does not rewrite them for you.
+
+```bash
+# Prepare training data from a mesh and an image
+./run_docker.sh /path/to/subject01 prepare \
+    --mesh-vtk /data/mesh.vtk \
+    --image /data/lge.nii.gz \
+    --output /data/training_data.npz
+
+# Train
+./run_docker.sh /path/to/subject01 train \
+    --training-data /data/training_data.npz \
+    --output /data/model.pth
+
+# Apply the trained model to a mesh
+./run_docker.sh /path/to/subject01 apply \
+    --model /data/model.pth \
+    --mesh /data/mesh.vtk \
+    --output /data/mesh_with_scar.vtk
+```
+
+Add `--utils` **before** the data directory to reach the utility commands:
+
+```bash
+# Write VTK slice planes for ParaView overlay
+./run_docker.sh --utils /path/to/subject01 image-to-slices \
+    --image /data/lge.nii.gz \
+    --output-dir /data/planes
+```
+
+The container runs as your own user, so output files belong to you, not to root.
+Images are CPU-only and built for `linux/amd64`. On Apple Silicon they run under
+emulation, which works but is slow; to train on a GPU, install from source below.
+
+Set `CARDIOSCAR_IMAGE` to use a different tag, for example
+`CARDIOSCAR_IMAGE=cemrg/cardioscar:0.2 ./run_docker.sh ...`.
+
+New images are published automatically when a release is published on GitHub.
 
 ---
 

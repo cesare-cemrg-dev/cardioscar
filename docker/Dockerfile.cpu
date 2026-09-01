@@ -1,0 +1,37 @@
+# CPU-only image for CardioScar.
+#
+# All dependencies resolve from PyPI. The pycemrg pins live in pyproject.toml,
+# which is the single source of truth for them - do not repeat them here.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1
+
+# VTK/PyVista need these shared libraries even for headless file I/O.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgl1 \
+      libxrender1 \
+      libxext6 \
+      libsm6 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Torch first, from the CPU wheel index, as its own cached layer.
+# Without this the default index pulls the CUDA build (~2.5 GB) into an
+# image named "cpu".
+RUN pip install --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cpu \
+      "torch>=2.0"
+
+COPY pyproject.toml README.md ./
+COPY src/ ./src
+
+# Everything else resolves from PyPI. Torch is already satisfied.
+RUN pip install --no-cache-dir .
+
+# run_docker.sh runs the container as the calling user, so this must be
+# writable by any uid.
+RUN mkdir -p /.cache/cardioscar && chmod 777 /.cache/cardioscar
+
+ENTRYPOINT ["/usr/local/bin/cardioscar"]
+CMD ["--help"]

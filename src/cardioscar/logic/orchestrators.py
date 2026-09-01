@@ -23,6 +23,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 import numpy as np
+import SimpleITK as sitk
 import torch
 
 from cardioscar.logic.contracts import (
@@ -30,13 +31,18 @@ from cardioscar.logic.contracts import (
     PreprocessingResult,
     SliceInputType,
     InferenceRequest,
-    InferenceResult
+    InferenceResult,
+    SlicePlanesRequest
 )
 from cardioscar.utilities.io import (
     load_mesh_points,
     load_grid_layer_data,
     save_mesh_with_scalars, 
     extract_image_slice_data,
+)
+from cardioscar.utilities.slicing import (
+    count_slices,
+    extract_slice_as_structured_grid,
 )
 from cardioscar.utilities.preprocessing import (
     compute_group_sizes,
@@ -519,3 +525,69 @@ def save_inference_result(
         logger.info(f"  - {field_name}")
     logger.info(f"Mean scar probability: {result.mean_scar_probability:.3f}")
     logger.info(f"Mean uncertainty: {result.mean_uncertainty:.3f}")
+
+# =============================================================================
+# SLICE PLANE GENERATION
+# =============================================================================
+
+def generate_slice_planes(request: SlicePlanesRequest) -> List[Path]:
+    """
+    Write one VTK plane per slice of a medical image.
+
+    Each plane carries the slice intensities and sits in physical space,
+    so it aligns with a mesh in ParaView even when the image is oblique.
+
+    Args:
+        request: SlicePlanesRequest with image path, output directory and
+                 slice selection.
+
+    Returns:
+        List of the .vtk files written, in slice order.
+    """
+    request.output_dir.mkdir(parents=True, exist_ok=True)
+
+    logger.info(f"Loading image: {request.image_path}")
+    image = sitk.ReadImage(str(request.image_path))
+
+    direction = np.array(image.GetDirection()).reshape(3, 3)
+    logger.info(f"  Size: {image.GetSize()}")
+    logger.info(f"  Spacing: {image.GetSpacing()}")
+    logger.info(f"  Origin: {image.GetOrigin()}")
+    logger.info("  Direction matrix:")
+    for row in direction:
+        logger.info(f"    {row}")
+
+    n_slices = count_slices(image, request.slice_axis)
+    slice_indices = request.slice_indices
+    if slice_indices is None:
+        slice_indices = list(range(n_slices))
+
+    logger.info(
+        f"Generating {len(slice_indices)} slice planes "
+        f"along {request.slice_axis}-axis..."
+    )
+
+    written_paths: List[Path] = []
+    for slice_idx in slice_indices:
+        logger.info(f"  Slice {slice_idx}/{n_slices - 1}")
+
+        grid = extract_slice_as_structured_grid(
+            image=image,
+            slice_idx=slice_idx,
+            slice_axis=request.slice_axis
+        )
+
+        output_path = request.output_dir / (
+            f"{request.slice_name_prefix}_{request.slice_axis}{slice_idx:03d}.vtk"
+        )
+        grid.save(str(output_path))
+        written_paths.append(output_path)
+
+        bounds = grid.bounds
+        logger.info(f"    Bounds: X[{bounds[0]:.1f}, {bounds[1]:.1f}] "
+                    f"Y[{bounds[2]:.1f}, {bounds[3]:.1f}] "
+                    f"Z[{bounds[4]:.1f}, {bounds[5]:.1f}]")
+
+    logger.info(f"Slice planes saved to: {request.output_dir}")
+
+    return written_paths
