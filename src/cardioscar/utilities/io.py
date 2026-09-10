@@ -146,7 +146,7 @@ def extract_image_slice_data(
     mesh_coords: np.ndarray,
     precise: bool = True,
     slice_thickness_padding: Optional[float] = None,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Optional[float], Optional[float]]:
     """
     Sample image intensities at mesh node locations.
 
@@ -176,13 +176,19 @@ def extract_image_slice_data(
             be removed in a future release.
 
     Returns:
-        Tuple of three aligned (M,) arrays:
+        Tuple of:
         - node_indices: (M,) integer indices into mesh_coords
           identifying which input nodes were successfully sampled.
         - group_ids: (M,) integer group ID per sampled node. Nodes
           sharing the same voxel receive the same group ID.
         - intensities: (M,) float32 intensity values normalised to
           [0, 1] from the raw image range.
+        - intensity_min: raw intensity mapped to normalised 0.0 (the
+          minimum of the sampled values), or None if no nodes were
+          sampled.
+        - intensity_max: raw intensity mapped to normalised 1.0 (the
+          maximum of the sampled values), or None if no nodes were
+          sampled.
 
     Raises:
         FileNotFoundError: If image_path does not exist.
@@ -191,7 +197,7 @@ def extract_image_slice_data(
     Example:
         >>> mesh = pv.read("mesh.vtk")
         >>> mesh_coords = np.array(mesh.points)  # (N, 3) XYZ
-        >>> node_indices, group_ids, intensities = extract_image_slice_data(
+        >>> node_indices, group_ids, intensities, i_min, i_max = extract_image_slice_data(
         ...     image_path=Path("lge_scan.nii.gz"),
         ...     mesh_coords=mesh_coords,
         ... )
@@ -236,7 +242,7 @@ def extract_image_slice_data(
             "Verify the mesh is registered to the image space."
         )
         empty_int = np.empty(0, dtype=np.int64)
-        return empty_int, empty_int, np.empty(0, dtype=np.float32)
+        return empty_int, empty_int, np.empty(0, dtype=np.float32), None, None
 
     logger.info(
         f"  Sampled {len(sampled_indices):,} / {len(mesh_coords):,} nodes"
@@ -275,6 +281,8 @@ def extract_image_slice_data(
         sampled_indices.astype(np.int64),
         group_ids.astype(np.int64),
         intensities.astype(np.float32),
+        global_min,
+        global_max,
     )
 
 def _physical_to_voxel_indices(

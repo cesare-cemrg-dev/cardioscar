@@ -83,6 +83,9 @@ def prepare_training_data(
     logger.info(f"  Loaded {len(mesh_coords)} mesh nodes")
     
     # 2. Load slice data based on input type (I/O)
+    intensity_min: Optional[float] = None
+    intensity_max: Optional[float] = None
+
     if request.vtk_grid_paths is not None:
         # VTK workflow (existing)
         logger.info(f"Loading {len(request.vtk_grid_paths)} VTK grid layers")
@@ -104,7 +107,7 @@ def prepare_training_data(
     elif request.image_path is not None:
         logger.info(f"Loading image: {request.image_path}")
 
-        node_indices, group_ids, intensities = extract_image_slice_data(
+        node_indices, group_ids, intensities, intensity_min, intensity_max = extract_image_slice_data(
             image_path=request.image_path,
             mesh_coords=mesh_coords,
             precise=True,
@@ -142,7 +145,9 @@ def prepare_training_data(
         scaler_min=scaler.data_min_,
         scaler_max=scaler.data_max_,
         n_nodes=n_nodes,
-        n_groups=n_groups
+        n_groups=n_groups,
+        intensity_min=intensity_min,
+        intensity_max=intensity_max,
     )
 
 
@@ -155,17 +160,21 @@ def save_preprocessing_result(result: PreprocessingResult, output_path: Path) ->
         output_path: Output path for .npz file
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    np.savez_compressed(
-        output_path,
+
+    save_kwargs = dict(
         coordinates=result.coordinates,
         intensities=result.intensities,
         group_ids=result.group_ids,
         group_sizes=result.group_sizes,
         scaler_min=result.scaler_min,
-        scaler_max=result.scaler_max
+        scaler_max=result.scaler_max,
     )
-    
+    if result.intensity_min is not None and result.intensity_max is not None:
+        save_kwargs['intensity_min'] = result.intensity_min
+        save_kwargs['intensity_max'] = result.intensity_max
+
+    np.savez_compressed(output_path, **save_kwargs)
+
     logger.info(f"Training data saved to: {output_path}")
     logger.info(f"File size: {output_path.stat().st_size / 1e6:.1f} MB")
 
@@ -218,7 +227,9 @@ def train_scar_model(
     # 1. Load training data
     logger.info(f"Loading training data: {training_data_path}")
     data = np.load(training_data_path)
-    
+    intensity_min = float(data['intensity_min']) if 'intensity_min' in data.files else None
+    intensity_max = float(data['intensity_max']) if 'intensity_max' in data.files else None
+
     dataset = ScarReconstructionDataset(
         coordinates=data['coordinates'],
         intensities=data['intensities'],
@@ -266,10 +277,12 @@ def train_scar_model(
             'n_nodes': len(dataset),
             'n_groups': len(dataset.group_sizes),
             'scaler_min': data['scaler_min'],
-            'scaler_max': data['scaler_max']
+            'scaler_max': data['scaler_max'],
+            'intensity_min': intensity_min,
+            'intensity_max': intensity_max,
         }
     }
-    
+
     return checkpoint
 
 
@@ -382,6 +395,8 @@ def fine_tune_scar_model(
     # 3. Load fine-tuning data
     logger.info(f"Loading fine-tuning data: {training_data_path}")
     data = np.load(training_data_path)
+    intensity_min = float(data['intensity_min']) if 'intensity_min' in data.files else None
+    intensity_max = float(data['intensity_max']) if 'intensity_max' in data.files else None
 
     dataset = ScarReconstructionDataset(
         coordinates=data['coordinates'],
@@ -418,6 +433,8 @@ def fine_tune_scar_model(
             'n_groups': len(dataset.group_sizes),
             'scaler_min': data['scaler_min'],
             'scaler_max': data['scaler_max'],
+            'intensity_min': intensity_min,
+            'intensity_max': intensity_max,
         },
         'fine_tuned_from': str(checkpoint_path),
         'freeze_stages': config.freeze_stages,
@@ -515,7 +532,10 @@ def save_inference_result(
     
     if result.binary_predictions is not None:
         scalar_fields['scar_binary'] = result.binary_predictions
-    
+
+    if result.raw_lge_predictions is not None:
+        scalar_fields['raw_lge'] = result.raw_lge_predictions
+
     # Save
     save_mesh_with_scalars(mesh_path, output_path, scalar_fields)
     

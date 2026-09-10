@@ -335,6 +335,9 @@ The output mesh contains:
 - `scar_probability`: (N,) Mean scar probability per node [0, 1]
 - `scar_uncertainty`: (N,) Uncertainty (std) per node
 - `scar_binary`: (N,) Binary classification (if `--threshold` provided)
+- `raw_lge`: (N,) Mean prediction denormalized to raw LGE intensity units (only
+  present if the checkpoint carries a persisted intensity range, i.e. it was
+  trained from image input; absent for VTK-grid-trained or legacy checkpoints)
 
 **Example:**
 ```bash
@@ -570,6 +573,10 @@ class PreprocessingResult:
         scaler_max: (3,) maximum values for denormalization
         n_nodes: Total number of nodes
         n_groups: Total number of unique groups
+        intensity_min: Raw LGE intensity mapped to normalized 0.0 (image input
+            only; None for VTK-grid input)
+        intensity_max: Raw LGE intensity mapped to normalized 1.0 (image input
+            only; None for VTK-grid input)
     """
 ```
 
@@ -590,6 +597,9 @@ class InferenceResult:
         n_nodes: Total number of nodes
         mean_scar_probability: Global mean scar probability
         mean_uncertainty: Global mean uncertainty
+        raw_lge_predictions: (N,) mean prediction denormalized to raw LGE
+            intensity units, or None if the checkpoint has no persisted
+            intensity range (legacy checkpoint or trained from VTK-grid data)
     """
 ```
 

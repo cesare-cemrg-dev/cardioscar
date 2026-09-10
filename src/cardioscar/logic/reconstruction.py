@@ -89,13 +89,17 @@ class ReconstructionLogic:
         # Get normalization parameters
         scaler_min = checkpoint['dataset_info']['scaler_min']
         scaler_max = checkpoint['dataset_info']['scaler_max']
-        
+        intensity_min = checkpoint['dataset_info'].get('intensity_min')
+        intensity_max = checkpoint['dataset_info'].get('intensity_max')
+
         metadata = {
             'training_nodes': checkpoint['dataset_info']['n_nodes'],
             'training_groups': checkpoint['dataset_info']['n_groups'],
             'dropout_rate': dropout_rate,
             'hidden_size': hidden_size,
             'n_hidden_layers': n_hidden_layers,
+            'intensity_min': intensity_min,
+            'intensity_max': intensity_max,
         }
 
         
@@ -250,12 +254,23 @@ class ReconstructionLogic:
                 f"Threshold {request.threshold}: "
                 f"{n_scar:.0f} nodes ({pct_scar:.1f}%) marked as scar"
             )
-        
+
+        # 5. Optional denormalization to raw LGE intensity units
+        raw_lge_pred = None
+        intensity_min = metadata.get('intensity_min')
+        intensity_max = metadata.get('intensity_max')
+        if intensity_min is not None and intensity_max is not None:
+            raw_lge_pred = mean_pred * (intensity_max - intensity_min) + intensity_min
+            logger.info(
+                f"  Raw LGE range: [{raw_lge_pred.min():.1f}, {raw_lge_pred.max():.1f}]"
+            )
+
         return InferenceResult(
             mean_predictions=mean_pred,
             std_predictions=std_pred,
             binary_predictions=binary_pred,
             n_nodes=len(mesh_coords),
             mean_scar_probability=float(mean_pred.mean()),
-            mean_uncertainty=float(std_pred.mean())
+            mean_uncertainty=float(std_pred.mean()),
+            raw_lge_predictions=raw_lge_pred,
         )

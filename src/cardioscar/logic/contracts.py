@@ -73,6 +73,10 @@ class PreprocessingResult:
         scaler_max: (3,) maximum values for denormalization
         n_nodes: Total number of nodes
         n_groups: Total number of unique groups
+        intensity_min: Raw LGE intensity mapped to normalized 0.0 (image input
+            only; None for VTK-grid input)
+        intensity_max: Raw LGE intensity mapped to normalized 1.0 (image input
+            only; None for VTK-grid input)
     """
     coordinates: np.ndarray
     intensities: np.ndarray
@@ -82,6 +86,8 @@ class PreprocessingResult:
     scaler_max: np.ndarray
     n_nodes: int
     n_groups: int
+    intensity_min: Optional[float] = None
+    intensity_max: Optional[float] = None
 
 # Training request contracts are in 
 # src/cardioscar/training/config.py
@@ -122,6 +128,9 @@ class InferenceResult:
         n_nodes: Total number of nodes
         mean_scar_probability: Global mean scar probability
         mean_uncertainty: Global mean uncertainty
+        raw_lge_predictions: (N,) mean prediction denormalized to raw LGE
+            intensity units, or None if the checkpoint has no persisted
+            intensity range (legacy checkpoint or trained from VTK-grid data)
     """
     mean_predictions: np.ndarray
     std_predictions: np.ndarray
@@ -129,6 +138,7 @@ class InferenceResult:
     n_nodes: int
     mean_scar_probability: float
     mean_uncertainty: float
+    raw_lge_predictions: Optional[np.ndarray] = None
 
 # =============================================================================
 # SLICE PLANE CONTRACTS
