@@ -38,6 +38,26 @@ def get_device(force_cpu: bool = False) -> torch.device:
         logger.info("CUDA not available. Using CPU.")
         return torch.device('cpu')
 
+def set_deterministic(enabled: bool) -> None:
+    """
+    Make GPU runs repeatable (CPU runs already are).
+
+    On CUDA, ``scatter_add`` (group means in the loss) and some cuBLAS
+    kernels use atomic additions whose order changes from run to run, so the
+    same seed gives a different model each time. This switches PyTorch to its
+    deterministic kernels. It must run before any CUDA work.
+
+    Args:
+        enabled: If False, do nothing (PyTorch defaults).
+    """
+    if not enabled:
+        return
+    import os
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cudnn.benchmark = False
+    logger.info("Deterministic algorithms enabled.")
+
 
 @click.group()
 @click.version_option(version="0.2.0")
@@ -126,8 +146,10 @@ def prepare(mesh_vtk, grid_layers, vtk_scalar_field, image, slice_axis, slice_in
               help=f'Number of hidden layers (default: {DEFAULT_N_HIDDEN_LAYERS})')
 @click.option('--cpu', is_flag=True, default=False,
               help='Force CPU usage (default: auto-detect GPU)')
+@click.option('--deterministic', is_flag=True, default=False,
+              help='Use deterministic algorithms so GPU runs are repeatable (slower)')
 def train(training_data, output, batch_size, max_epochs, early_stopping_patience,
-          mc_samples, hidden_size, hidden_layers, cpu):
+          mc_samples, hidden_size, hidden_layers, cpu, deterministic):
 
     """Train scar reconstruction model."""
     from cardioscar.training.config import TrainingConfig
@@ -142,6 +164,7 @@ def train(training_data, output, batch_size, max_epochs, early_stopping_patience
         n_hidden_layers=hidden_layers,
     )
 
+    set_deterministic(deterministic)
     device = get_device(force_cpu=cpu)
     
     checkpoint = train_scar_model(
@@ -182,9 +205,11 @@ def train(training_data, output, batch_size, max_epochs, early_stopping_patience
               help='Maximum learning rate (default: 1e-3, lower than training)')
 @click.option('--cpu', is_flag=True, default=False,
               help='Force CPU usage (default: auto-detect GPU)')
+@click.option('--deterministic', is_flag=True, default=False,
+              help='Use deterministic algorithms so GPU runs are repeatable (slower)')
 def fine_tune(checkpoint, training_data, output, freeze_stages, batch_size,
               max_epochs, early_stopping_patience, mc_samples, base_lr, max_lr,
-              cpu):
+              cpu, deterministic):
     """Fine-tune a pretrained scar reconstruction model on new data."""
     from cardioscar.training.config import TrainingConfig, FineTuneConfig
     from cardioscar.logic.orchestrators import fine_tune_scar_model, save_trained_model
@@ -204,6 +229,7 @@ def fine_tune(checkpoint, training_data, output, freeze_stages, batch_size,
     )
 
 
+    set_deterministic(deterministic)
     device = get_device(force_cpu=cpu)
 
     checkpoint_data = fine_tune_scar_model(
@@ -231,10 +257,13 @@ def fine_tune(checkpoint, training_data, output, freeze_stages, batch_size,
               help='Optional threshold for binary scar classification')
 @click.option('--cpu', is_flag=True, default=False,
               help='Force CPU usage (default: auto-detect GPU)')
-def apply(model, mesh, output, mc_samples, batch_size, threshold, cpu):
+@click.option('--deterministic', is_flag=True, default=False,
+              help='Use deterministic algorithms so GPU runs are repeatable (slower)')
+def apply(model, mesh, output, mc_samples, batch_size, threshold, cpu, deterministic):
     """Apply trained model to mesh."""
     from cardioscar.logic.orchestrators import apply_scar_model, save_inference_result
     
+    set_deterministic(deterministic)
     device = get_device(force_cpu=cpu)
     
     result = apply_scar_model(
