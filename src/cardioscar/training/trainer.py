@@ -8,6 +8,7 @@ Orchestrators provide data and configuration, this module handles the training.
 """
 
 import logging
+import os
 import time
 from typing import Dict, List, Tuple
 
@@ -59,6 +60,60 @@ class CyclicalLR:
     def get_last_lr(self) -> float:
         """Get current learning rate."""
         return self.optimizer.param_groups[0]['lr']
+
+
+def _capture_step_graphs(model, batch_data, forward_backward):
+    """
+    Record the forward + loss + backward pass of each batch as a CUDA graph.
+
+    A training step launches a few hundred small GPU kernels; on this small
+    network the time goes on launching them, not on computing. Replaying a
+    recorded graph runs the same kernels on the same (fixed) batch tensors
+    with one launch, so the results stay bitwise identical (checked on
+    patient data, --deterministic): the dropout random numbers continue the
+    same sequence (the RNG state is restored after recording) and Adam runs
+    outside the graph as before. The weights are not changed while
+    recording (no optimizer step), and the gradients are written into fixed
+    tensors that are handed to Adam after each replay.
+
+    Returns a list of (graph, loss, grads) per batch, or None if recording
+    fails (training then runs the plain loop). CARDIOSCAR_CUDA_GRAPHS=0
+    turns graphs off.
+    """
+    params = list(model.parameters())
+    rng_state = torch.cuda.get_rng_state()
+    try:
+        # warm-up on a side stream (required before recording)
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):
+            for _ in range(3):
+                for batch in batch_data:
+                    for p in params:
+                        p.grad = None
+                    forward_backward(*batch)
+        torch.cuda.current_stream().wait_stream(side)
+
+        graphs, pool = [], None
+        for batch in batch_data:
+            for p in params:
+                p.grad = None
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph, pool=pool):
+                loss = forward_backward(*batch)
+            pool = graph.pool()
+            graphs.append((graph, loss, [p.grad for p in params]))
+        torch.cuda.synchronize()
+    except Exception as exc:     # any failure: plain loop, same results
+        logger.warning(f"CUDA graphs not used ({exc}); plain training loop")
+        graphs = None
+    finally:
+        for p in params:
+            p.grad = None
+        torch.cuda.set_rng_state(rng_state)
+    if graphs is not None:
+        logger.info(f"  CUDA graphs: {len(graphs)} recorded (one per batch)")
+    return graphs
 
 
 def train_model(
@@ -131,36 +186,54 @@ def train_model(
         batch_data.append((coords, targets, groups,
                            precompute_group_terms(targets, groups)))
 
+    def forward_backward(coords, targets, groups, terms):
+        # MC Dropout: average predictions over multiple forward passes
+        mc_predictions = []
+        for _ in range(config.mc_samples):
+            preds = model(coords)
+            mc_predictions.append(preds)
+        
+        # Use mean prediction for loss
+        predictions = torch.stack(mc_predictions).mean(dim=0)
+        
+        # Compute group-based loss
+        loss = compute_group_reconstruction_loss(
+            predictions,
+            targets,
+            groups,
+            precomputed=terms,
+        )
+        loss.backward()
+        return loss
+
+    model.train()
+    graphs = None
+    if device.type == 'cuda' and os.environ.get('CARDIOSCAR_CUDA_GRAPHS', '1') != '0':
+        graphs = _capture_step_graphs(model, batch_data, forward_backward)
+    params = list(model.parameters())
+
     for epoch in range(config.max_epochs):
         model.train()
         epoch_losses = []
         
-        # Iterate over complete-group batches
-        for coords, targets, groups, terms in batch_data:
-            optimizer.zero_grad()
-            
-            # MC Dropout: average predictions over multiple forward passes
-            mc_predictions = []
-            for _ in range(config.mc_samples):
-                preds = model(coords)
-                mc_predictions.append(preds)
-            
-            # Use mean prediction for loss
-            predictions = torch.stack(mc_predictions).mean(dim=0)
-            
-            # Compute group-based loss
-            loss = compute_group_reconstruction_loss(
-                predictions,
-                targets,
-                groups,
-                precomputed=terms,
-            )
-            
-            loss.backward()
-            optimizer.step()
-            scheduler.step()
-            
-            epoch_losses.append(loss.detach())
+        if graphs is not None:
+            # replay the recorded forward + backward of each batch; Adam and
+            # the learning rate step run as usual
+            for graph, loss, grads in graphs:
+                graph.replay()
+                for p, g in zip(params, grads):
+                    p.grad = g
+                optimizer.step()
+                scheduler.step()
+                epoch_losses.append(loss.detach().clone())
+        else:
+            # Iterate over complete-group batches
+            for coords, targets, groups, terms in batch_data:
+                optimizer.zero_grad()
+                loss = forward_backward(coords, targets, groups, terms)
+                optimizer.step()
+                scheduler.step()
+                epoch_losses.append(loss.detach())
         
         # Epoch summary (one GPU sync per epoch; the same float values as
         # loss.item() per step)
