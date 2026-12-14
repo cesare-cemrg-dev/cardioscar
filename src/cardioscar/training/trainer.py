@@ -17,6 +17,7 @@ import torch.nn as nn
 import torch.optim as optim
 
 from cardioscar.engines import BayesianNN, compute_group_reconstruction_loss
+from cardioscar.engines.loss import precompute_group_terms
 from cardioscar.utilities.batching import ScarReconstructionDataset
 from cardioscar.training.config import TrainingConfig
 
@@ -115,16 +116,27 @@ def train_model(
     logger.info(f"  Early stopping patience: {config.early_stopping_patience}")
     logger.info(f"  Batches per epoch: {len(batches)}")
     
+    # The batches are the same every epoch: copy the data to the device once,
+    # and compute the loss terms that depend only on the batch once. Same
+    # values and operations as before (bitwise identical results), without
+    # three copies, a torch.unique and two GPU syncs per step.
+    all_coords = dataset.coordinates.to(device)
+    all_targets = dataset.intensities.to(device)
+    all_groups = dataset.group_ids.to(device)
+    batch_data = []
+    for batch_start, batch_end in batches:
+        coords = all_coords[batch_start:batch_end]
+        targets = all_targets[batch_start:batch_end]
+        groups = all_groups[batch_start:batch_end]
+        batch_data.append((coords, targets, groups,
+                           precompute_group_terms(targets, groups)))
+
     for epoch in range(config.max_epochs):
         model.train()
         epoch_losses = []
         
         # Iterate over complete-group batches
-        for batch_start, batch_end in batches:
-            coords = dataset.coordinates[batch_start:batch_end].to(device)
-            targets = dataset.intensities[batch_start:batch_end].to(device)
-            groups = dataset.group_ids[batch_start:batch_end].to(device)
-            
+        for coords, targets, groups, terms in batch_data:
             optimizer.zero_grad()
             
             # MC Dropout: average predictions over multiple forward passes
@@ -140,16 +152,19 @@ def train_model(
             loss = compute_group_reconstruction_loss(
                 predictions,
                 targets,
-                groups
+                groups,
+                precomputed=terms,
             )
             
             loss.backward()
             optimizer.step()
             scheduler.step()
             
-            epoch_losses.append(loss.item())
+            epoch_losses.append(loss.detach())
         
-        # Epoch summary
+        # Epoch summary (one GPU sync per epoch; the same float values as
+        # loss.item() per step)
+        epoch_losses = torch.stack(epoch_losses).cpu().tolist()
         avg_loss = np.mean(epoch_losses)
         current_lr = scheduler.get_last_lr()
         

@@ -22,7 +22,8 @@ def compute_group_reconstruction_loss(
     predictions: torch.Tensor,
     targets: torch.Tensor,
     group_ids: torch.Tensor,
-    return_per_group: bool = False
+    return_per_group: bool = False,
+    precomputed: Optional[dict] = None,
 ) -> torch.Tensor:
     """
     Compute group-constrained reconstruction loss.
@@ -40,6 +41,9 @@ def compute_group_reconstruction_loss(
         targets: (batch_size, 1) target scar values
         group_ids: (batch_size,) group assignment for each node
         return_per_group: If True, return per-group losses instead of mean
+        precomputed: terms from ``precompute_group_terms(targets, group_ids)``
+            for this batch (targets and group_ids are then not used). Gives
+            the same result with fewer operations and no GPU sync per call.
 
     Returns:
         Scalar loss tensor (or (n_groups,) per-group losses if
@@ -61,6 +65,8 @@ def compute_group_reconstruction_loss(
         - This function is differentiable and suitable for backpropagation.
     """
     preds = predictions.squeeze()   # (N,)
+    if precomputed is not None:
+        return _group_loss_from_terms(preds, precomputed, return_per_group)
     tgts = targets.squeeze()        # (N,)
 
     # Remap group_ids to a contiguous 0..n_groups-1 range.
@@ -99,6 +105,43 @@ def compute_group_reconstruction_loss(
     if return_per_group:
         return group_losses
 
+    return group_losses.mean()
+
+
+def precompute_group_terms(targets: torch.Tensor, group_ids: torch.Tensor) -> dict:
+    """
+    The parts of ``compute_group_reconstruction_loss`` that depend only on the
+    batch (not on the predictions), computed with the same operations. During
+    training the batches never change, so these are computed once per batch
+    instead of at every step (saves ``torch.unique`` and a ``.item()`` sync).
+    """
+    tgts = targets.squeeze()
+    device = tgts.device
+    _, remapped = torch.unique(group_ids, return_inverse=True)
+    n_groups = int(remapped.max().item()) + 1
+    group_counts = torch.zeros(n_groups, device=device).scatter_add(
+        0, remapped, torch.ones_like(tgts)
+    )
+    last_occurrence = torch.zeros(n_groups, dtype=torch.long, device=device)
+    last_occurrence.scatter_(0, remapped, torch.arange(len(remapped), device=device))
+    return {
+        'remapped': remapped,
+        'n_groups': n_groups,
+        'group_counts': group_counts,
+        'group_targets': tgts[last_occurrence],
+    }
+
+
+def _group_loss_from_terms(preds: torch.Tensor, terms: dict,
+                           return_per_group: bool) -> torch.Tensor:
+    """Same steps as compute_group_reconstruction_loss after its batch-only parts."""
+    group_sums = torch.zeros(terms['n_groups'], device=preds.device).scatter_add(
+        0, terms['remapped'], preds
+    )
+    group_means = group_sums / terms['group_counts']
+    group_losses = (terms['group_targets'] - group_means) ** 2
+    if return_per_group:
+        return group_losses
     return group_losses.mean()
 
 
