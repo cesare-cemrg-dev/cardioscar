@@ -125,6 +125,10 @@ def train_model(
 ) -> Dict:
     """
     Train scar reconstruction model with early stopping.
+
+    On return the model holds the weights of the best epoch (lowest loss), not
+    of the last one: training can diverge to a constant field after the best
+    epoch, and early stopping then ends on the diverged weights.
     
     Args:
         model: BayesianNN instance
@@ -161,6 +165,7 @@ def train_model(
     
     best_loss = float('inf')
     best_epoch = 0
+    best_state = None
     patience_counter = 0
     history = {'losses': [], 'lrs': []}
     
@@ -258,6 +263,7 @@ def train_model(
         if avg_loss < best_loss:
             best_loss = avg_loss
             best_epoch = epoch
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
             patience_counter = 0
         else:
             patience_counter += 1
@@ -267,6 +273,10 @@ def train_model(
             logger.info(f"Best loss: {best_loss:.6f} at epoch {best_epoch+1}")
             break
     
+    if best_state is not None:
+        model.load_state_dict(best_state)
+        logger.info(f"Restored the weights of epoch {best_epoch+1} (loss {best_loss:.6f})")
+
     total_time = time.time() - start_time
     logger.info(f"Training completed in {total_time/60:.1f} minutes")
     
